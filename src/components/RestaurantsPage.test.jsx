@@ -87,3 +87,65 @@ test('an unreachable API shows a clear message instead of the browser text', asy
   )).toBeInTheDocument();
   expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
 });
+
+describe('pagination', () => {
+  const MANY = Array.from({ length: 25 }, (_, i) => ({
+    ...RESTAURANT,
+    id: String(i + 1),
+    name: `Restaurant ${i + 1}`,
+  }));
+
+  async function renderMany() {
+    signInWithRoles(['restaurants-reader']);
+    global.fetch.mockImplementation(() => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(MANY),
+    }));
+    render(<AuthProvider><RestaurantsPage /></AuthProvider>);
+    await screen.findByText('Restaurant 1');
+  }
+
+  const bodyRows = () => screen.getAllByRole('row').length - 1;
+
+  test('shows 10 restaurants per page by default', async () => {
+    await renderMany();
+
+    expect(bodyRows()).toBe(10);
+    expect(screen.getByText('Showing 1–10 of 25')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByLabelText('Previous page')).toBeDisabled();
+    expect(screen.queryByText('Restaurant 11')).not.toBeInTheDocument();
+  });
+
+  test('Next and Previous move between pages', async () => {
+    await renderMany();
+
+    fireEvent.click(screen.getByLabelText('Next page'));
+    expect(screen.getByText('Restaurant 11')).toBeInTheDocument();
+    expect(screen.queryByText('Restaurant 1')).not.toBeInTheDocument();
+    expect(screen.getByText('Showing 11–20 of 25')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Next page'));
+    expect(bodyRows()).toBe(5);
+    expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
+    expect(screen.getByLabelText('Next page')).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText('Previous page'));
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+  });
+
+  test('page size can be set to 20 or 30 and resets to the first page', async () => {
+    await renderMany();
+
+    fireEvent.click(screen.getByLabelText('Next page'));
+    fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '20' } });
+    expect(bodyRows()).toBe(20);
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '30' } });
+    expect(bodyRows()).toBe(25);
+    expect(screen.getByText('Page 1 of 1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Next page')).toBeDisabled();
+  });
+});

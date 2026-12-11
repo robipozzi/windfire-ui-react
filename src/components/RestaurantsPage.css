@@ -416,3 +416,63 @@
 .wf-modal-value a:hover {
   text-decoration: underline;
 }
+
+/* Pagination */
+.wf-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: #aaaaaa;
+}
+
+.wf-pagination-size,
+.wf-pagination-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.wf-pagination-size select {
+  background: #0d0d1a;
+  border: 1px solid #2a2a4a;
+  border-radius: 6px;
+  color: #e0e0e0;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.5rem;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.wf-pagination-size select:focus {
+  border-color: #61dafb;
+}
+
+.wf-pagination-page {
+  color: #e0e0e0;
+}
+
+.wf-btn-page {
+  background: #1a1a2e;
+  color: #61dafb;
+  border: 1px solid #2a2a4a;
+  border-radius: 6px;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.wf-btn-page:hover:not(:disabled) {
+  border-color: #61dafb;
+}
+
+.wf-btn-page:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -9,7 +9,9 @@ const EMPTY_FORM = {
   phone: '', mobile: '', email: '', website: '',
 };
 
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const PAGE_SIZE_OPTIONS = [10, 20, 30];
+
+const EMAIL_RE =/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 // Link only http(s) URLs; anything else is shown as plain text.
 function renderWebsite(value, fallback) {
@@ -60,6 +62,19 @@ export default function RestaurantsPage() {
   const [deleteError, setDeleteError] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
+  const [page, setPage] = useState(1);
+
+  const totalPages = Math.max(1, Math.ceil(restaurants.length / pageSize));
+  // Clamp, so deleting the last row of the last page falls back to the previous page.
+  const currentPage = Math.min(page, totalPages);
+  const firstIndex = (currentPage - 1) * pageSize;
+  const pageRows = restaurants.slice(firstIndex, firstIndex + pageSize);
+
+  function handlePageSizeChange(e) {
+    setPageSize(Number(e.target.value));
+    setPage(1);
+  }
 
   // Every request gets its token from getToken(), which refreshes it when it expires within 30 s.
   const authFetch = useCallback(async (url, options = {}) => {
@@ -149,6 +164,8 @@ export default function RestaurantsPage() {
       });
       if (!res.ok) throw requestError(res);
       setRestaurants((prev) => [...prev, newRestaurant]);
+      // The new restaurant is appended: show the last page so it is visible.
+      setPage(Math.ceil((restaurants.length + 1) / pageSize));
       handleCancel();
     } catch (err) {
       setFormError(errorMessage(err));
@@ -356,8 +373,8 @@ export default function RestaurantsPage() {
             </tr>
           </thead>
           <tbody>
-            {restaurants.map((r, index) => (
-              <tr key={r.id ?? index}>
+            {pageRows.map((r, index) => (
+              <tr key={r.id ?? firstIndex + index}>
                 <td>
                   <button className="wf-name-link" onClick={() => setSelectedRestaurant(r)}>
                     {r.name}
@@ -410,6 +427,41 @@ export default function RestaurantsPage() {
           </tbody>
         </table>
       </div>
+
+      {restaurants.length > 0 && (
+        <div className="wf-pagination">
+          <div className="wf-pagination-size">
+            <label htmlFor="pageSize">Rows per page</label>
+            <select id="pageSize" value={pageSize} onChange={handlePageSizeChange}>
+              {PAGE_SIZE_OPTIONS.map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </select>
+          </div>
+          <span className="wf-pagination-range">
+            {`Showing ${firstIndex + 1}–${firstIndex + pageRows.length} of ${restaurants.length}`}
+          </span>
+          <div className="wf-pagination-nav">
+            <button
+              className="wf-btn-page"
+              aria-label="Previous page"
+              disabled={currentPage === 1}
+              onClick={() => setPage(currentPage - 1)}
+            >
+              ‹ Prev
+            </button>
+            <span className="wf-pagination-page">{`Page ${currentPage} of ${totalPages}`}</span>
+            <button
+              className="wf-btn-page"
+              aria-label="Next page"
+              disabled={currentPage === totalPages}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              Next ›
+            </button>
+          </div>
+        </div>
+      )}
 
       {selectedRestaurant && (
         <div className="wf-modal-overlay" onClick={() => setSelectedRestaurant(null)}>
