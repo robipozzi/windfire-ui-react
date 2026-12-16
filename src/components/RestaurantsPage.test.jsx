@@ -279,3 +279,145 @@ describe('pagination', () => {
     expect(screen.getByLabelText('Next page')).toBeDisabled();
   });
 });
+
+describe('sorting', () => {
+  const make = (id, name, street, region, province, cuisine, website) => ({
+    id, name, cuisine, website,
+    address: { street, zipCode: '20100', city: 'Milano', province, region, country: 'Italy' },
+  });
+  // Every column gives a different order, so a column wired to the wrong field fails.
+  const LIST = [
+    make('1', 'Delta', 'Via Roma 10', 'Lazio', 'RM', 'pesce', 'https://c.example'),
+    make('2', 'alfa', 'Via Roma 2', 'Veneto', 'MI', 'Carne', null),
+    make('3', 'Èlite', 'Corso Italia 1', '', 'VE', 'Pizza', 'https://a.example'),
+    make('4', 'Bravo', 'Via Verdi 3', 'Abruzzo', 'AQ', 'Greek', 'https://b.example'),
+  ];
+
+  async function renderList(list = LIST, roles = ['restaurants-reader']) {
+    signInWithRoles(roles);
+    global.fetch.mockImplementation((url, { method = 'GET', body } = {}) => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(method === 'GET'
+        ? list
+        : { ...JSON.parse(body), id: method === 'PUT' ? url.split('/').pop() : 'generated-id' }),
+    }));
+    render(<AuthProvider><RestaurantsPage /></AuthProvider>);
+    await screen.findByRole('table');
+  }
+
+  const header = (name) => screen.getByRole('columnheader', { name });
+  const sortBy = (name) => fireEvent.click(screen.getByRole('button', { name }));
+  const names = () => screen.getAllByRole('row').slice(1)
+    .map((row) => row.querySelector('.wf-name-link').textContent);
+
+  test('keeps the API order until a header is clicked', async () => {
+    await renderList();
+
+    expect(names()).toEqual(['Delta', 'alfa', 'Èlite', 'Bravo']);
+    screen.getAllByRole('columnheader').forEach((th) => expect(th).not.toHaveAttribute('aria-sort'));
+  });
+
+  test('toggles the direction, and another column starts ascending', async () => {
+    await renderList();
+
+    sortBy('Name');
+    expect(names()).toEqual(['alfa', 'Bravo', 'Delta', 'Èlite']);
+    expect(header('Name')).toHaveAttribute('aria-sort', 'ascending');
+
+    sortBy('Name');
+    expect(names()).toEqual(['Èlite', 'Delta', 'Bravo', 'alfa']);
+    expect(header('Name')).toHaveAttribute('aria-sort', 'descending');
+
+    sortBy('Cuisine');
+    expect(header('Cuisine')).toHaveAttribute('aria-sort', 'ascending');
+    expect(header('Name')).not.toHaveAttribute('aria-sort');
+
+    sortBy('Cuisine');
+    sortBy('Cuisine');
+    expect(header('Cuisine')).toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  test.each([
+    ['Address', ['Èlite', 'alfa', 'Delta', 'Bravo']],
+    ['Region', ['Bravo', 'Delta', 'alfa', 'Èlite']],
+    ['Province', ['Bravo', 'alfa', 'Delta', 'Èlite']],
+    ['Cuisine', ['alfa', 'Bravo', 'Delta', 'Èlite']],
+    ['Website', ['Èlite', 'Bravo', 'Delta', 'alfa']],
+  ])('sorts by %s', async (column, expected) => {
+    await renderList();
+    sortBy(column);
+    expect(names()).toEqual(expected);
+  });
+
+  test('blank values stay last when descending', async () => {
+    await renderList();
+
+    sortBy('Region');
+    sortBy('Region');
+    expect(names()).toEqual(['alfa', 'Delta', 'Bravo', 'Èlite']);
+
+    sortBy('Website');
+    sortBy('Website');
+    expect(names()).toEqual(['Delta', 'Bravo', 'Èlite', 'alfa']);
+  });
+
+  test('Actions cannot be sorted', async () => {
+    await renderList(LIST, ['restaurants-writer']);
+    expect(header('Actions').querySelector('button')).toBeNull();
+  });
+
+  describe('with several pages', () => {
+    const MANY = Array.from({ length: 25 }, (_, i) => ({
+      ...RESTAURANT, id: String(i + 1), name: `Restaurant ${i + 1}`,
+    }));
+
+    beforeEach(() => vi.stubEnv('VITE_RESTAURANTS_URL', 'https://api.example/restaurants'));
+    afterEach(() => vi.unstubAllEnvs());
+
+    const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    test('sorts the whole list and returns to the first page', async () => {
+      await renderList(MANY);
+      fireEvent.click(screen.getByLabelText('Next page'));
+      sortBy('Name');
+      sortBy('Name');
+
+      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+      expect(names()[0]).toBe('Restaurant 25');
+      expect(names()[9]).toBe('Restaurant 16');
+
+      fireEvent.click(screen.getByLabelText('Next page'));
+      expect(names()[0]).toBe('Restaurant 15');
+    });
+
+    test('shows the page where an added restaurant is sorted', async () => {
+      await renderList(MANY, ['restaurants-writer']);
+      sortBy('Name');
+      fireEvent.click(screen.getByLabelText('Next page'));
+      fireEvent.click(screen.getByRole('button', { name: '+ Add Restaurant' }));
+      type('Name', 'Aurora');
+      type('Cuisine', 'Greek');
+      type('Street', 'Via Roma 1');
+      type('ZIP Code', '20100');
+      type('City', 'Milano');
+      save();
+
+      expect(await screen.findByText('Aurora')).toBeInTheDocument();
+      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+      expect(names()[0]).toBe('Aurora');
+    });
+
+    test('shows the page where an edited restaurant is sorted', async () => {
+      await renderList(MANY, ['restaurants-writer']);
+      sortBy('Name');
+      fireEvent.click(screen.getAllByTitle('Edit restaurant')[0]);
+      type('Name', 'Zafferano');
+      save();
+
+      expect(await screen.findByText('Zafferano')).toBeInTheDocument();
+      expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
+    });
+  });
+});
