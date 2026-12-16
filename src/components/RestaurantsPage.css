@@ -164,6 +164,36 @@
   white-space: nowrap;
 }
 
+.wf-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wf-sort-btn:focus-visible {
+  outline: 2px solid #61dafb;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.wf-sort-icon {
+  width: 1em;
+  font-size: 0.75em;
+  text-align: center;
+  opacity: 0.4;
+}
+
+.wf-sort-btn:hover .wf-sort-icon,
+.wf-sort-icon-active {
+  opacity: 1;
+}
+
 .wf-restaurants-table td {
   padding: 0.75rem 1rem;
   color: #e0e0e0;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth, SessionExpiredError } from '../auth/AuthContext';
 import { safeHttpUrl } from '../utils/safeUrl';
 import './RestaurantsPage.css';
@@ -16,6 +16,37 @@ function toFormData(restaurant) {
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30];
+
+function formatAddress(address) {
+  return `${address.street} - ${address.zipCode}, ${address.city}`;
+}
+
+// Sortable table columns; value() returns the text the column is sorted by.
+const COLUMNS = [
+  { key: 'name', label: 'Name', value: (r) => r.name },
+  { key: 'address', label: 'Address', value: (r) => formatAddress(r.address) },
+  { key: 'region', label: 'Region', value: (r) => r.address.region },
+  { key: 'province', label: 'Province', value: (r) => r.address.province },
+  { key: 'cuisine', label: 'Cuisine', value: (r) => r.cuisine },
+  { key: 'website', label: 'Website', value: (r) => r.website },
+];
+
+// Ignores case and accents, and puts "Via Roma 2" before "Via Roma 10".
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+// Return a sorted copy, or the list itself (API order) when there is no sort.
+function sortRestaurants(list, sort) {
+  if (!sort) return list;
+  const { value } = COLUMNS.find((column) => column.key === sort.key);
+  const sign = sort.direction === 'asc' ? 1 : -1;
+  return [...list].sort((a, b) => {
+    const x = value(a) || '';
+    const y = value(b) || '';
+    // Blank values go last in both directions.
+    if (!x || !y) return Number(!x) - Number(!y);
+    return sign * collator.compare(x, y);
+  });
+}
 
 const EMAIL_RE =/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
@@ -72,15 +103,28 @@ export default function RestaurantsPage() {
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   const [page, setPage] = useState(1);
+  // { key, direction: 'asc' | 'desc' }; null keeps the API order.
+  const [sort, setSort] = useState(null);
+
+  const sortedRestaurants = useMemo(() => sortRestaurants(restaurants, sort), [restaurants, sort]);
 
   const totalPages = Math.max(1, Math.ceil(restaurants.length / pageSize));
   // Clamp, so deleting the last row of the last page falls back to the previous page.
   const currentPage = Math.min(page, totalPages);
   const firstIndex = (currentPage - 1) * pageSize;
-  const pageRows = restaurants.slice(firstIndex, firstIndex + pageSize);
+  const pageRows = sortedRestaurants.slice(firstIndex, firstIndex + pageSize);
 
   function handlePageSizeChange(e) {
     setPageSize(Number(e.target.value));
+    setPage(1);
+  }
+
+  // The first click on a column sorts ascending; further clicks reverse the direction.
+  function handleSort(key) {
+    setSort((prev) => ({
+      key,
+      direction: prev?.key === key && prev.direction === 'asc' ? 'desc' : 'asc',
+    }));
     setPage(1);
   }
 
@@ -182,13 +226,13 @@ export default function RestaurantsPage() {
       if (!res.ok) throw requestError(res);
       // Keep the server's copy: it carries the id that edit and delete need.
       const saved = await res.json();
-      if (isEdit) {
-        setRestaurants((prev) => prev.map((r) => (r.id === editingId ? saved : r)));
-      } else {
-        setRestaurants((prev) => [...prev, saved]);
-        // The new restaurant is appended: show the last page so it is visible.
-        setPage(Math.ceil((restaurants.length + 1) / pageSize));
-      }
+      const withSaved = (list) => (isEdit
+        ? list.map((r) => (r.id === editingId ? saved : r))
+        : [...list, saved]);
+      setRestaurants(withSaved);
+      // The sort can place the saved restaurant anywhere: show the page that contains it.
+      const savedIndex = sortRestaurants(withSaved(restaurants), sort).indexOf(saved);
+      setPage(Math.floor(savedIndex / pageSize) + 1);
       handleCancel();
     } catch (err) {
       setFormError(errorMessage(err));
@@ -387,12 +431,19 @@ export default function RestaurantsPage() {
         <table className="wf-restaurants-table">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Address</th>
-              <th>Region</th>
-              <th>Province</th>
-              <th>Cuisine</th>
-              <th>Website</th>
+              {COLUMNS.map(({ key, label }) => {
+                const direction = sort?.key === key ? sort.direction : null;
+                return (
+                  <th key={key} aria-sort={direction ? `${direction}ending` : undefined}>
+                    <button type="button" className="wf-sort-btn" onClick={() => handleSort(key)}>
+                      {label}
+                      <span className={`wf-sort-icon${direction ? ' wf-sort-icon-active' : ''}`} aria-hidden="true">
+                        {{ asc: '▲', desc: '▼' }[direction] ?? '↕'}
+                      </span>
+                    </button>
+                  </th>
+                );
+              })}
               {canWrite && <th className="wf-col-actions">Actions</th>}
             </tr>
           </thead>
@@ -404,7 +455,7 @@ export default function RestaurantsPage() {
                     {r.name}
                   </button>
                 </td>
-                <td>{`${r.address.street} - ${r.address.zipCode}, ${r.address.city}`}</td>
+                <td>{formatAddress(r.address)}</td>
                 <td>{r.address.region}</td>
                 <td>{r.address.province}</td>
                 <td>{r.cuisine}</td>
