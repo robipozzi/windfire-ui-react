@@ -9,7 +9,15 @@ const EMPTY_FORM = {
   phone: '', mobile: '', email: '', website: '',
 };
 
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+// Flatten a restaurant into form values; inputs need '' where the API has null or no value.
+function toFormData(restaurant) {
+  const flat = { ...restaurant, ...restaurant.address };
+  return Object.fromEntries(Object.keys(EMPTY_FORM).map((field) => [field, flat[field] ?? '']));
+}
+
+const PAGE_SIZE_OPTIONS = [10, 20, 30];
+
+const EMAIL_RE =/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 // Link only http(s) URLs; anything else is shown as plain text.
 function renderWebsite(value, fallback) {
@@ -47,12 +55,14 @@ function errorMessage(err) {
 
 export default function RestaurantsPage() {
   const { getToken, hasApiRole } = useAuth();
-  // Only writers may add or delete; the backend rejects anyone else with 403.
+  // Only writers may add, edit or delete; the backend rejects anyone else with 403.
   const canWrite = hasApiRole('restaurants-writer');
   const [restaurants, setRestaurants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showForm, setShowForm] = useState(false);
+  // Id of the restaurant being edited; null when the form adds a new one.
+  const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
@@ -60,6 +70,19 @@ export default function RestaurantsPage() {
   const [deleteError, setDeleteError] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
+  const [page, setPage] = useState(1);
+
+  const totalPages = Math.max(1, Math.ceil(restaurants.length / pageSize));
+  // Clamp, so deleting the last row of the last page falls back to the previous page.
+  const currentPage = Math.min(page, totalPages);
+  const firstIndex = (currentPage - 1) * pageSize;
+  const pageRows = restaurants.slice(firstIndex, firstIndex + pageSize);
+
+  function handlePageSizeChange(e) {
+    setPageSize(Number(e.target.value));
+    setPage(1);
+  }
 
   // Every request gets its token from getToken(), which refreshes it when it expires within 30 s.
   const authFetch = useCallback(async (url, options = {}) => {
@@ -94,8 +117,16 @@ export default function RestaurantsPage() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   }
 
+  function handleEdit(restaurant) {
+    setEditingId(restaurant.id);
+    setFormData(toFormData(restaurant));
+    setFormError(null);
+    setShowForm(true);
+  }
+
   function handleCancel() {
     setShowForm(false);
+    setEditingId(null);
     setFormData(EMPTY_FORM);
     setFormError(null);
   }
@@ -123,7 +154,7 @@ export default function RestaurantsPage() {
     setSubmitting(true);
     setFormError(null);
 
-    const newRestaurant = {
+    const restaurant = {
       name: formData.name,
       address: {
         street: formData.street,
@@ -140,15 +171,24 @@ export default function RestaurantsPage() {
       website: formData.website,
     };
 
-    const url = import.meta.env.VITE_RESTAURANTS_URL;
+    const isEdit = editingId !== null;
+    const baseUrl = import.meta.env.VITE_RESTAURANTS_URL;
     try {
-      const res = await authFetch(url, {
-        method: 'POST',
+      const res = await authFetch(isEdit ? `${baseUrl}/${editingId}` : baseUrl, {
+        method: isEdit ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newRestaurant),
+        body: JSON.stringify(restaurant),
       });
       if (!res.ok) throw requestError(res);
-      setRestaurants((prev) => [...prev, newRestaurant]);
+      // Keep the server's copy: it carries the id that edit and delete need.
+      const saved = await res.json();
+      if (isEdit) {
+        setRestaurants((prev) => prev.map((r) => (r.id === editingId ? saved : r)));
+      } else {
+        setRestaurants((prev) => [...prev, saved]);
+        // The new restaurant is appended: show the last page so it is visible.
+        setPage(Math.ceil((restaurants.length + 1) / pageSize));
+      }
       handleCancel();
     } catch (err) {
       setFormError(errorMessage(err));
@@ -186,7 +226,7 @@ export default function RestaurantsPage() {
 
       {canWrite && showForm && (
         <form className="wf-restaurant-form" onSubmit={handleSubmit}>
-          <h3 className="wf-form-title">New Restaurant</h3>
+          <h3 className="wf-form-title">{editingId !== null ? 'Edit Restaurant' : 'New Restaurant'}</h3>
           <div className="wf-form-grid">
             <div className="wf-form-field">
               <label htmlFor="name">Name</label>
@@ -195,6 +235,7 @@ export default function RestaurantsPage() {
                 name="name"
                 type="text"
                 required
+                autoFocus
                 value={formData.name}
                 onChange={handleFormChange}
                 placeholder="Restaurant name"
@@ -356,8 +397,8 @@ export default function RestaurantsPage() {
             </tr>
           </thead>
           <tbody>
-            {restaurants.map((r, index) => (
-              <tr key={r.id ?? index}>
+            {pageRows.map((r, index) => (
+              <tr key={r.id ?? firstIndex + index}>
                 <td>
                   <button className="wf-name-link" onClick={() => setSelectedRestaurant(r)}>
                     {r.name}
@@ -388,20 +429,34 @@ export default function RestaurantsPage() {
                       </button>
                     </span>
                   ) : (
-                    <button
-                      className="wf-btn-delete"
-                      title="Delete restaurant"
-                      disabled={deletingId === r.id}
-                      onClick={() => setConfirmDeleteId(r.id)}
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                        <path d="M10 11v6" />
-                        <path d="M14 11v6" />
-                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                      </svg>
-                    </button>
+                    <>
+                      {/* Disabled while the form is open, so its unsaved values are not replaced. */}
+                      <button
+                        className="wf-btn-edit"
+                        title="Edit restaurant"
+                        disabled={showForm || deletingId === r.id}
+                        onClick={() => handleEdit(r)}
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+                        </svg>
+                      </button>
+                      <button
+                        className="wf-btn-delete"
+                        title="Delete restaurant"
+                        disabled={deletingId === r.id || (showForm && editingId === r.id)}
+                        onClick={() => setConfirmDeleteId(r.id)}
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="3 6 5 6 21 6" />
+                          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                          <path d="M10 11v6" />
+                          <path d="M14 11v6" />
+                          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                        </svg>
+                      </button>
+                    </>
                   )}
                 </td>
                 )}
@@ -410,6 +465,41 @@ export default function RestaurantsPage() {
           </tbody>
         </table>
       </div>
+
+      {restaurants.length > 0 && (
+        <div className="wf-pagination">
+          <div className="wf-pagination-size">
+            <label htmlFor="pageSize">Rows per page</label>
+            <select id="pageSize" value={pageSize} onChange={handlePageSizeChange}>
+              {PAGE_SIZE_OPTIONS.map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </select>
+          </div>
+          <span className="wf-pagination-range">
+            {`Showing ${firstIndex + 1}–${firstIndex + pageRows.length} of ${restaurants.length}`}
+          </span>
+          <div className="wf-pagination-nav">
+            <button
+              className="wf-btn-page"
+              aria-label="Previous page"
+              disabled={currentPage === 1}
+              onClick={() => setPage(currentPage - 1)}
+            >
+              ‹ Prev
+            </button>
+            <span className="wf-pagination-page">{`Page ${currentPage} of ${totalPages}`}</span>
+            <button
+              className="wf-btn-page"
+              aria-label="Next page"
+              disabled={currentPage === totalPages}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              Next ›
+            </button>
+          </div>
+        </div>
+      )}
 
       {selectedRestaurant && (
         <div className="wf-modal-overlay" onClick={() => setSelectedRestaurant(null)}>

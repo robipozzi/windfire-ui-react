@@ -3,7 +3,7 @@
 
 A browser-based UI for the Windfire application, built with React 18 and Vite.
 
-Windfire is designed to integrate different software components in a flexible and future-proof manner. This repository is the web client — one of two UI frontends in the system. It provides a login interface backed by Keycloak authentication and an authenticated dashboard with a top navigation bar, a Restaurants section (list/add/delete backed by a REST API), and a Calendar section (placeholder, coming soon).
+Windfire is designed to integrate different software components in a flexible and future-proof manner. This repository is the web client — one of two UI frontends in the system. It provides a login interface backed by Keycloak authentication and an authenticated dashboard with a top navigation bar, a Restaurants section (list/add/edit/delete backed by a REST API), and a Calendar section (placeholder, coming soon).
 
 ## Architecture
 
@@ -45,7 +45,7 @@ windfire-ui-react/
 │   │   ├── HomePage.jsx / .css     # Authenticated shell: renders Header/body/Footer, page routing
 │   │   ├── Header.jsx / .css       # Top nav bar: logo, Restaurants/Calendar links, user + sign out
 │   │   ├── Footer.jsx / .css       # Footer bar
-│   │   ├── RestaurantsPage.jsx / .css # Restaurants list, add form, delete, detail modal
+│   │   ├── RestaurantsPage.jsx / .css # Restaurants list, add/edit form, delete, detail modal
 │   │   ├── PlaceholderPage.jsx / .css # "Coming soon" placeholder (used for Calendar)
 │   │   ├── WindfireLogo.jsx        # Inline SVG Windfire wordmark/flame logo
 │   │   └── ArchitectureDiagram.jsx # Inline SVG system architecture diagram (not currently rendered)
@@ -88,10 +88,10 @@ This app uses the **OIDC Authorization Code flow with PKCE (S256)** through [`ke
 | Page | Component | Behavior |
 |---|---|---|
 | Home | `WindfireLogo` | Default landing view — just the Windfire logo. |
-| Restaurants | `RestaurantsPage` | Fetches restaurants from `VITE_RESTAURANTS_URL` with the Keycloak access token as a `Bearer` header; supports adding a restaurant (name, address, cuisine, contact info), deleting one (with confirm step), and viewing full details in a modal. User-supplied websites are rendered as links (`target="_blank"`, `rel="noopener noreferrer"`) only when they parse as absolute `http:`/`https:` URLs (`src/utils/safeUrl.js`); anything else, such as `javascript:` or `data:`, is shown as plain text. Emails get a `mailto:` link only when they match a plain address pattern. |
+| Restaurants | `RestaurantsPage` | Fetches restaurants from `VITE_RESTAURANTS_URL` with the Keycloak access token as a `Bearer` header; supports adding a restaurant (name, address, cuisine, contact info), editing one in the same form, deleting one (with confirm step), and viewing full details in a modal. User-supplied websites are rendered as links (`target="_blank"`, `rel="noopener noreferrer"`) only when they parse as absolute `http:`/`https:` URLs (`src/utils/safeUrl.js`); anything else, such as `javascript:` or `data:`, is shown as plain text. Emails get a `mailto:` link only when they match a plain address pattern. |
 | Calendar | `PlaceholderPage` | "Coming soon" placeholder — not yet implemented. |
 
-The Restaurants section requires a running instance of the `windfire-restaurants-backend` API (or compatible service) reachable at `VITE_RESTAURANTS_URL`, accepting `GET` / `POST` / `DELETE` with a Keycloak-issued bearer token.
+The Restaurants section requires a running instance of the `windfire-restaurants-backend` API (or compatible service) reachable at `VITE_RESTAURANTS_URL`, accepting `GET` / `POST` / `PUT` / `DELETE` with a Keycloak-issued bearer token.
 
 ---
 
