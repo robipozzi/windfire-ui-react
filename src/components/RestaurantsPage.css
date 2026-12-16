@@ -35,7 +35,7 @@
   background: #21b3e8;
 }
 
-/* Add Restaurant Form */
+/* Add / Edit Restaurant Form */
 .wf-restaurant-form {
   background: #1a1a2e;
   border: 1px solid #2a2a4a;
@@ -181,10 +181,11 @@
 
 .wf-col-actions {
   text-align: center;
-  width: 4rem;
+  width: 5.5rem;
   white-space: nowrap;
 }
 
+.wf-btn-edit,
 .wf-btn-delete {
   background: transparent;
   border: none;
@@ -198,11 +199,17 @@
   transition: color 0.2s, background 0.2s;
 }
 
+.wf-btn-edit:hover:not(:disabled) {
+  color: #61dafb;
+  background: rgba(97, 218, 251, 0.1);
+}
+
 .wf-btn-delete:hover:not(:disabled) {
   color: #ff6b6b;
   background: rgba(255, 107, 107, 0.1);
 }
 
+.wf-btn-edit:disabled,
 .wf-btn-delete:disabled {
   opacity: 0.5;
   cursor: not-allowed;

@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthProvider } from '../auth/AuthContext';
 import RestaurantsPage from './RestaurantsPage';
 
@@ -56,12 +56,13 @@ test('calls getToken before fetching and sends the token as a bearer header', as
   expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer access-1');
 });
 
-test('writers see Add, the Actions column and Delete', async () => {
+test('writers see Add, the Actions column, Edit and Delete', async () => {
   signInWithRoles(['restaurants-reader', 'restaurants-writer']);
   await renderPage();
 
   expect(screen.getByRole('button', { name: '+ Add Restaurant' })).toBeInTheDocument();
   expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument();
+  expect(screen.getByTitle('Edit restaurant')).toBeInTheDocument();
   expect(screen.getByTitle('Delete restaurant')).toBeInTheDocument();
 });
 
@@ -71,6 +72,7 @@ test('readers see the list and details but no write actions', async () => {
 
   expect(screen.queryByRole('button', { name: '+ Add Restaurant' })).not.toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
+  expect(screen.queryByTitle('Edit restaurant')).not.toBeInTheDocument();
   expect(screen.queryByTitle('Delete restaurant')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: RESTAURANT.name }));
@@ -86,6 +88,134 @@ test('an unreachable API shows a clear message instead of the browser text', asy
     'Failed to load restaurants: Cannot reach the Restaurants API (network, certificate or CORS error).'
   )).toBeInTheDocument();
   expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
+});
+
+describe('add and edit', () => {
+  const OTHER = { ...RESTAURANT, id: '2', name: 'Battipalo' };
+
+  // GET returns the list; writes answer like the backend: the sent fields plus the id.
+  function mockApi({ list = [RESTAURANT, OTHER], writeStatus = 200 } = {}) {
+    global.fetch.mockImplementation((url, { method = 'GET', body } = {}) => {
+      if (method === 'GET') {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(list) });
+      }
+      const id = method === 'PUT' ? url.split('/').pop() : 'generated-id';
+      return Promise.resolve({
+        ok: writeStatus === 200,
+        status: writeStatus,
+        statusText: 'Error',
+        json: () => Promise.resolve({ ...JSON.parse(body), id }),
+      });
+    });
+  }
+
+  const writes = () => fetch.mock.calls.filter(([, options]) => options.method);
+  const editButtons = () => screen.getAllByTitle('Edit restaurant');
+  const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  beforeEach(() => {
+    signInWithRoles(['restaurants-writer']);
+    vi.stubEnv('VITE_RESTAURANTS_URL', 'https://api.example/restaurants');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test('Edit opens the form with the current values, blank where the API has none', async () => {
+    mockApi({ list: [{ ...RESTAURANT, phone: null }] });
+    await renderPage();
+    fireEvent.click(editButtons()[0]);
+
+    expect(screen.getByRole('heading', { name: 'Edit Restaurant' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('La Perla');
+    expect(screen.getByLabelText('Name')).toHaveFocus();
+    expect(screen.getByLabelText('Street')).toHaveValue('Via Carrobbio 19');
+    expect(screen.getByLabelText('Country')).toHaveValue('Italy');
+    expect(screen.getByLabelText('Phone Number')).toHaveValue('');
+    expect(screen.getByLabelText('Website')).toHaveValue('');
+  });
+
+  test('saving an edit sends a PUT and updates only that row', async () => {
+    mockApi();
+    await renderPage();
+    fireEvent.click(editButtons()[0]);
+    type('Name', 'La Perla Nera');
+    save();
+
+    expect(await screen.findByText('La Perla Nera')).toBeInTheDocument();
+    expect(screen.queryByText('La Perla')).not.toBeInTheDocument();
+    expect(screen.getByText('Battipalo')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Edit Restaurant' })).not.toBeInTheDocument();
+
+    expect(writes()).toHaveLength(1);
+    const [url, options] = writes()[0];
+    expect(url).toBe('https://api.example/restaurants/1');
+    expect(options.method).toBe('PUT');
+    expect(options.headers.Authorization).toBe('Bearer access-1');
+    expect(JSON.parse(options.body)).toEqual({
+      name: 'La Perla Nera',
+      address: RESTAURANT.address,
+      cuisine: 'Pesce',
+      phone: '', mobile: '', email: '', website: '',
+    });
+  });
+
+  test('a failed update shows the error and keeps the form and the row', async () => {
+    mockApi({ writeStatus: 403 });
+    await renderPage();
+    fireEvent.click(editButtons()[0]);
+    type('Name', 'La Perla Nera');
+    save();
+
+    expect(await screen.findByText('You are not authorized to perform this action.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('La Perla Nera');
+    expect(screen.getByRole('button', { name: 'La Perla' })).toBeInTheDocument();
+  });
+
+  test('Cancel sends nothing and the next Add starts empty', async () => {
+    mockApi();
+    await renderPage();
+    fireEvent.click(editButtons()[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Restaurant' }));
+
+    expect(screen.getByRole('heading', { name: 'New Restaurant' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('');
+    expect(writes()).toHaveLength(0);
+  });
+
+  test('an open edit form blocks other edits and deleting the edited row', async () => {
+    mockApi();
+    await renderPage();
+    fireEvent.click(editButtons()[0]);
+
+    editButtons().forEach((button) => expect(button).toBeDisabled());
+    const [deleteEdited, deleteOther] = screen.getAllByTitle('Delete restaurant');
+    expect(deleteEdited).toBeDisabled();
+    expect(deleteOther).toBeEnabled();
+  });
+
+  test('a restaurant just added can be edited with the id from the server', async () => {
+    mockApi({ list: [RESTAURANT] });
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Restaurant' }));
+    type('Name', 'Taverna');
+    type('Cuisine', 'Greek');
+    type('Street', 'Via Roma 1');
+    type('ZIP Code', '20100');
+    type('City', 'Milano');
+    save();
+    await screen.findByText('Taverna');
+
+    fireEvent.click(editButtons()[1]);
+    save();
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[0][1].method).toBe('POST');
+    expect(writes()[1][0]).toBe('https://api.example/restaurants/generated-id');
+    expect(await screen.findByRole('button', { name: '+ Add Restaurant' })).toBeInTheDocument();
+  });
 });
 
 describe('pagination', () => {
